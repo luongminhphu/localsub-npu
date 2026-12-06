@@ -80,8 +80,10 @@ class JobRecord:
     translation_tuning: list[list[float]] | None = None  # [[parallel, lines/s], ...]
     openvino_version: str | None = None
     source_duration_ms: int | None = None
-    timings_ms: dict[str, int] = field(default_factory=dict)
-    real_time_factor: float | None = None
+    timings_ms: dict[str, int] = field(default_factory=dict)  # wall clock, sleep included
+    # Time the PC slept during the job (Sleep from the Start menu, lid closed); None = none.
+    suspended_ms: int | None = None
+    real_time_factor: float | None = None  # speech recognition only, sleep excluded
     cue_count: int | None = None
     detected_language: str | None = None
     error_code: ErrorCode | None = None
@@ -571,6 +573,7 @@ def _run_job(
     )
     audit = AuditLog(settings.output_dir / "logs" / "jobs.jsonl")
     job_started = time.perf_counter()
+    job_slept = power.sleep_meter()
     temp_audio = settings.output_dir / ".tmp" / f"{record.job_id}.wav"
 
     send_lock = threading.Lock()  # the overlap thread emits too; keep JSON lines whole
@@ -717,6 +720,7 @@ def _run_job(
                 pipeline_factory,
             )
 
+        asr_slept = power.sleep_meter()
         try:
             result = whisper.transcribe(
                 model,
@@ -737,7 +741,8 @@ def _run_job(
         record.timings_ms["inference"] = result.inference_ms
         record.detected_language = result.detected_language
         if record.source_duration_ms:
-            record.real_time_factor = round(result.inference_ms / record.source_duration_ms, 4)
+            active_ms = max(0, result.inference_ms - asr_slept())
+            record.real_time_factor = round(active_ms / record.source_duration_ms, 4)
         # Drop every reference to the Whisper pipeline(s) before the translator needs memory.
         record.device = result.model.device if result.model else record.device
         result = whisper.TranscriptionResult(
@@ -870,6 +875,7 @@ def _run_job(
         except OSError:
             pass
         record.timings_ms["total"] = int((time.perf_counter() - job_started) * 1000)
+        record.suspended_ms = job_slept() or None
         record.finished_at = datetime.now(UTC)
         try:
             audit.write(record)

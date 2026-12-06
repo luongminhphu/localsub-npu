@@ -313,6 +313,7 @@ kèm múi giờ) và thời điểm job mới nhất, để biết dữ liệu m
 | `npu_device_lost` | Gặp `ZE_RESULT_ERROR_DEVICE_LOST` (có phục hồi hoặc job lỗi) |
 | `failed_jobs` | ≥ 20% job thất bại (ít nhất 2 job) |
 | `power_not_applied` | Không giữ được máy thức |
+| `job_suspended` | Máy ngủ ≥ 1 phút trong lúc chạy job (lệnh Sleep, gập nắp); RTF nhận dạng đã trừ thời gian ngủ |
 | `openvino_version_changed` | Log có nhiều phiên bản OpenVINO; so RTF theo từng phiên bản |
 
 **Kết nối trợ lý AI (MCP).** Worker có sẵn một [MCP](https://modelcontextprotocol.io/specification/2026-07-28) server
