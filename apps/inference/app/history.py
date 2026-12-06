@@ -47,6 +47,7 @@ def summarize(record: dict[str, Any]) -> dict[str, Any]:
         "translation_device": _device(record.get("translation_device")),
         "source_duration_ms": record.get("source_duration_ms"),
         "total_ms": timings.get("total"),
+        "suspended_ms": record.get("suspended_ms"),
         "real_time_factor": record.get("real_time_factor"),
         "total_rtf": _ratio(timings.get("total"), record.get("source_duration_ms")),
         "asr_ms": timings.get("inference"),

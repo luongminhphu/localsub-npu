@@ -35,6 +35,7 @@ SLOW_EXTRACT_MIN_MS = 20_000
 TRANSLATION_TAIL_SHARE = 0.5  # translation after ASR > 50% of total job time
 FALLBACK_LINE_SHARE = 0.10
 FAILED_SHARE = 0.2
+SUSPENDED_MIN_MS = 60_000  # the PC slept at least a minute during the job
 
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2, "info": 3}
 
@@ -680,6 +681,48 @@ def _rule_power(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _rule_suspended(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    hits = sorted(
+        (r for r in records if (_num(r.get("suspended_ms")) or 0) >= SUSPENDED_MIN_MS),
+        key=lambda r: -r["suspended_ms"],
+    )
+    if not hits:
+        return []
+    worst = hits[0]["suspended_ms"] / 3_600_000
+    return [
+        _finding(
+            "job_suspended",
+            "low",
+            "power",
+            ("Máy ngủ khi đang chạy job", "PC slept during a job"),
+            (
+                f"{len(hits)} job bị gián đoạn vì máy ngủ (lâu nhất {worst:.1f} giờ). Thời gian "
+                "các bước vẫn tính cả lúc ngủ; RTF nhận dạng đã trừ phần này.",
+                f"{len(hits)} jobs were interrupted by sleep (longest {worst:.1f} h). Stage "
+                "timings include the sleep; the speech RTF excludes it.",
+            ),
+            (
+                "Giữ máy thức chỉ chặn Windows tự ngủ khi rảnh; không chặn được lệnh Sleep chủ "
+                "động hay gập nắp. Tránh cho máy ngủ khi đang có job.",
+                "Keep-awake only stops idle sleep; it cannot block Sleep chosen by the user or "
+                "closing the lid. Avoid putting the PC to sleep while a job runs.",
+            ),
+            [r["job_id"] for r in hits],
+            {
+                "jobs": [
+                    {
+                        "job_id": r["job_id"],
+                        "suspended_ms": int(r["suspended_ms"]),
+                        "total_ms": _timing(r, "total"),
+                    }
+                    for r in hits[:10]
+                ]
+            },
+            ["app/power.py:keep_awake", "app/power.py:sleep_meter"],
+        )
+    ]
+
+
 def _rule_runtime_change(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     by_version: dict[str, list[float]] = defaultdict(list)
     for r in records:
@@ -825,6 +868,7 @@ def analyze(
     findings += _rule_translation(records)
     findings += _rule_device_fallback(records, redact)
     findings += _rule_power(records)
+    findings += _rule_suspended(records)
     findings += _rule_runtime_change(records)
     findings.sort(key=lambda f: SEVERITY_ORDER.get(f["severity"], 9))
     report.update(

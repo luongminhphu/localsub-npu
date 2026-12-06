@@ -8,12 +8,15 @@
 
 Both calls are no-ops elsewhere, never raise, and report what was applied so the job record
 and the UI can show it.
+
+``sleep_meter`` measures how long the PC slept anyway, so job timings can be read correctly.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -62,9 +65,59 @@ def _kernel32() -> Any | None:
         ]
         k32.SetThreadExecutionState.restype = ctypes.c_uint
         k32.SetThreadExecutionState.argtypes = [ctypes.c_uint]
+        k32.QueryUnbiasedInterruptTime.restype = ctypes.c_int
+        k32.QueryUnbiasedInterruptTime.argtypes = [ctypes.POINTER(ctypes.c_ulonglong)]
         return k32
     except (ImportError, AttributeError, OSError):
         return None
+
+
+# Clock jitter between the two counters (the unbiased interrupt time ticks every ~15.6 ms)
+# must not read as sleep; a real suspend lasts seconds at least.
+SLEEP_MIN_MS = 1_000
+
+
+def _awake_clock(kernel32: Any | None) -> Callable[[], float] | None:
+    """Seconds since boot without the time spent asleep (QueryUnbiasedInterruptTime)."""
+    if kernel32 is None:
+        return None
+    import ctypes
+
+    def read() -> float:
+        ticks = ctypes.c_ulonglong()
+        if not kernel32.QueryUnbiasedInterruptTime(ctypes.byref(ticks)):
+            raise OSError("QueryUnbiasedInterruptTime failed")
+        return ticks.value / 10_000_000  # 100 ns units
+
+    try:
+        read()
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+    return read
+
+
+def sleep_meter(
+    clock: Callable[[], float] = time.perf_counter,
+    awake_clock: Callable[[], float] | None = None,
+) -> Callable[[], int]:
+    """Return a function giving the milliseconds the PC slept since this call.
+
+    On Windows ``perf_counter`` keeps counting through sleep (a job that slept 21 h logged
+    21 h of inference) while the unbiased interrupt time stops, so the gap is the sleep.
+    Elsewhere it always reports 0."""
+    awake = awake_clock or _awake_clock(_kernel32())
+    if awake is None:
+        return lambda: 0
+    wall_start, awake_start = clock(), awake()
+
+    def slept() -> int:
+        try:
+            gap = int(((clock() - wall_start) - (awake() - awake_start)) * 1000)
+        except (AttributeError, OSError, TypeError, ValueError):
+            return 0
+        return gap if gap >= SLEEP_MIN_MS else 0
+
+    return slept
 
 
 def disable_power_throttling(kernel32: Any | None = None) -> bool:

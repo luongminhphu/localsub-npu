@@ -139,3 +139,51 @@ def test_failed_job_still_releases_keep_awake(tmp_path, settings, installed_mode
     )
     assert record.state == JobState.FAILED
     assert k.states[-1] == power.ES_CONTINUOUS
+
+
+def test_sleep_meter_is_the_gap_between_wall_and_awake_clocks() -> None:
+    wall = iter([100.0, 76_400.0])  # perf_counter keeps counting while the PC sleeps
+    awake = iter([50.0, 264.0])  # QueryUnbiasedInterruptTime stops
+    slept = power.sleep_meter(clock=lambda: next(wall), awake_clock=lambda: next(awake))
+    assert slept() == 76_086_000
+
+
+def test_sleep_meter_hides_clock_jitter_and_is_zero_off_windows(monkeypatch) -> None:
+    wall = iter([0.0, 60.012])
+    awake = iter([0.0, 60.0])
+    assert power.sleep_meter(clock=lambda: next(wall), awake_clock=lambda: next(awake))() == 0
+    monkeypatch.setattr(power, "_kernel32", lambda: None)
+    assert power.sleep_meter()() == 0
+
+
+def test_job_records_sleep_and_keeps_it_out_of_the_rtf(
+    tmp_path, settings, installed_model, monkeypatch
+):
+    from app import whisper
+
+    real = whisper.transcribe
+    slept_ms = 600_000  # the PC slept 10 minutes during speech recognition
+
+    def transcribe_with_sleep(*args, **kwargs):
+        result = real(*args, **kwargs)
+        return whisper.TranscriptionResult(
+            result.segments,
+            result.detected_language,
+            result.inference_ms + slept_ms,
+            result.model,
+            result.recoveries,
+        )
+
+    monkeypatch.setattr(whisper, "transcribe", transcribe_with_sleep)
+    monkeypatch.setattr(power, "sleep_meter", lambda **_: lambda: slept_ms)
+    record = run_job(
+        settings,
+        JobRequest(source=make_source(tmp_path), language="vi"),
+        runtime_probe=probe_npu,
+        pipeline_factory=lambda path, device, props: FakePipeline(),
+        ffmpeg_runner=fake_ffmpeg,
+    )
+    assert record.state == JobState.COMPLETED, record.error_message
+    assert record.suspended_ms == slept_ms
+    assert record.timings_ms["inference"] >= slept_ms  # wall time, as before
+    assert record.real_time_factor is not None and record.real_time_factor < 1  # not 200x

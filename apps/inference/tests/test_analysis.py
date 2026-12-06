@@ -244,3 +244,18 @@ def test_redact_record_hides_paths() -> None:
     assert "market-briefing" not in text and "phu" not in text
     assert out["source_kind"] == "local"
     assert analysis.redact_record(record, redact=False)["source_path"] == record["source_path"]
+
+
+def test_jobs_interrupted_by_sleep_are_named(tmp_path: Path) -> None:
+    rows = [
+        job("slept", suspended_ms=76_185_700, timings={"total": 77_266_732}),
+        job("nap", suspended_ms=30_000),  # under a minute: not worth a finding
+        job("ok"),
+    ]
+    report = analysis.analyze(write_log(tmp_path, rows))
+    finding = next(f for f in report["findings"] if f["id"] == "job_suspended")
+    assert finding["job_ids"] == ["slept"] and finding["severity"] == "low"
+    assert finding["evidence"]["jobs"] == [
+        {"job_id": "slept", "suspended_ms": 76_185_700, "total_ms": 77_266_732}
+    ]
+    assert "app/power.py:sleep_meter" in finding["code_refs"]
