@@ -297,10 +297,13 @@ export function App() {
   }, [runDiagnostics]);
 
   useEffect(() => {
-    if (job.status !== "running") {
+    if (job.exited) {
       stopListening.current?.();
       stopListening.current = null;
     }
+  }, [job.exited]);
+
+  useEffect(() => {
     if (job.status === "completed" || job.status === "failed" || job.status === "cancelled") {
       setHistoryKey((k) => k + 1);
     }
@@ -434,7 +437,10 @@ export function App() {
 
   // A finished or failed job is logged, shows its result and starts the next queued file;
   // Cancel stops the queue unless it only skipped this file; "stop after this file" holds the rest.
+  // Waits for the worker process to exit: right after its last state event it still frees the
+  // devices, and starting the next file then fails with "a job is already running".
   useEffect(() => {
+    if (!job.exited) return;
     const finished = job.status === "completed" || job.status === "failed";
     if (!finished && job.status !== "cancelled") return;
     const skipped = job.status === "cancelled" && skipCurrent.current;
@@ -456,7 +462,7 @@ export function App() {
     setSource(next.file);
     void start(next.file, next.config, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per finished job, with that render's queue and settings
-  }, [job.status]);
+  }, [job.exited]);
 
   /** The queue finished: say so in the window title and, if allowed, a Windows notification. */
   const notifyQueueDone = (log: RunResult[]) => {
@@ -649,15 +655,18 @@ export function App() {
     : state === "active" ? <Loader2 size={14} className="spin" aria-hidden="true" />
     : <Circle size={14} aria-hidden="true" />;
   // The first unmet condition, shown next to the disabled Generate button.
-  const blockReason = !source
-    ? t("why.noFile")
-    : formats.length === 0
-      ? t("why.noFormat")
-      : missingModels.length > 0
-        ? t("why.needModels", { models: missingModels.join(", ") })
-        : !asrLanguageOk || !asrDeviceOk || !llmDeviceOk
-          ? t("why.config")
-          : null;
+  // The last state event came, but the worker is still freeing devices: Rust would refuse a start.
+  const blockReason = job.status !== "idle" && !job.exited
+    ? t("why.exiting")
+    : !source
+      ? t("why.noFile")
+      : formats.length === 0
+        ? t("why.noFormat")
+        : missingModels.length > 0
+          ? t("why.needModels", { models: missingModels.join(", ") })
+          : !asrLanguageOk || !asrDeviceOk || !llmDeviceOk
+            ? t("why.config")
+            : null;
   const canStart = Boolean(bridge) && blockReason === null;
   const queueTotal = runLog.length + 1 + queue.length;
   // shortcut: assumes queued files take as long as the ones already finished in this run; use

@@ -141,6 +141,20 @@ describe("job reducer", () => {
     expect(jobReducer(state, { type: "start" }).progressByStage).toEqual({});
   });
 
+  it("marks the job exited only when the worker process has ended", () => {
+    // The worker still writes the audit log and frees OpenVINO devices after its last state
+    // event; the queue must not start the next file (the slot is busy) until "exit".
+    let state = jobReducer(initialJob, { type: "start" });
+    state = jobReducer(state, { type: "event", event: { type: "state", state: "failed", error_code: "TRANSLATION_FAILED", error_message: "x" } });
+    expect(state.status).toBe("failed");
+    expect(state.exited).toBe(false);
+    state = jobReducer(state, { type: "exit", code: 1, cancelled: false });
+    expect(state.exited).toBe(true);
+    expect(jobReducer(state, { type: "start" }).exited).toBe(false);
+    // startJob rejected: no process was spawned, nothing to wait for
+    expect(jobReducer(jobReducer(initialJob, { type: "start" }), { type: "fail", message: "busy" }).exited).toBe(true);
+  });
+
   it("reports worker failures and non-zero exits", () => {
     let state = jobReducer(initialJob, { type: "start" });
     state = jobReducer(state, {
