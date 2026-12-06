@@ -304,7 +304,7 @@ kèm múi giờ) và thời điểm job mới nhất, để biết dữ liệu m
 | Mã phát hiện | Khi nào xuất hiện |
 |---|---|
 | `slow_asr_model_load` / `slow_translation_model_load` | Nạp Whisper > 30 s hoặc model dịch > 60 s (hoặc ≥ 3 lần trung vị cùng model/thiết bị). Lặp lại nhiều lần → mức Cao: bộ đệm `.ov-cache` không được dùng lại |
-| `asr_rtf_regression` | Job mới nhất nhận dạng chậm ≥ 1,5 lần trung vị các job trước (cùng model, thiết bị; cần ≥ 3 job) |
+| `asr_rtf_regression` | Job nào nhận dạng chậm ≥ 1,5 lần trung vị (cùng model, thiết bị; cần ≥ 3 job) — không chỉ job mới nhất |
 | `slow_audio_extraction` | Tách audio > 2% thời lượng video (và > 20 s), thường do đọc từ ổ mạng/UNC |
 | `translation_bottleneck` | Phần dịch sau khi nhận dạng xong chiếm > 50% tổng thời gian |
 | `translation_fallback_lines` | > 10% số dòng phải giữ nguyên bản gốc |

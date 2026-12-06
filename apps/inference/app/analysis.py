@@ -267,22 +267,29 @@ def _rule_rtf_regression(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for (model, device), items in groups.items():
         if len(items) < 3:
             continue
-        newest_id, newest, version = items[0]
-        base = median(rtf for _, rtf, _ in items[1:])
-        if not base or newest < RTF_REGRESSION_FACTOR * base:
+        # Every job, not only the newest: an outlier must not vanish once a later job runs.
+        base = median(rtf for _, rtf, _ in items)
+        slow = sorted(
+            (i for i in items if base and i[1] >= RTF_REGRESSION_FACTOR * base),
+            key=lambda i: -i[1],
+        )
+        if not slow:
             continue
-        factor = round(newest / base, 2)
+        _, worst, version = slow[0]
+        factor = round(worst / base, 2)
         findings.append(
             _finding(
                 "asr_rtf_regression",
                 "high" if factor >= 2 else "medium",
                 "asr",
-                ("Nhận dạng chậm hơn trước", "Speech recognition slower than before"),
+                ("Nhận dạng chậm hơn bình thường", "Speech recognition slower than usual"),
                 (
-                    f"Job mới nhất với {model} trên {device} có RTF {newest:.3f}, gấp {factor}× "
-                    f"trung vị {base:.3f} của {len(items) - 1} job trước.",
-                    f"Newest {model} job on {device} has RTF {newest:.3f}, {factor}x the median "
-                    f"{base:.3f} of the {len(items) - 1} earlier jobs.",
+                    f"{len(slow)} job với {model} trên {device} có RTF ≥ "
+                    f"{RTF_REGRESSION_FACTOR}× trung vị {base:.3f} của {len(items)} job; "
+                    f"chậm nhất {worst:.3f} (gấp {factor}×).",
+                    f"{len(slow)} {model} jobs on {device} had RTF >= "
+                    f"{RTF_REGRESSION_FACTOR}x the median {base:.3f} of {len(items)} jobs; "
+                    f"worst {worst:.3f} ({factor}x).",
                 ),
                 (
                     "So sánh với job nhanh nhất bằng localsub_compare_jobs (phiên bản OpenVINO, "
@@ -290,11 +297,11 @@ def _rule_rtf_regression(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "Compare with the fastest job via localsub_compare_jobs (OpenVINO version, "
                     "power mode, chunking, device recoveries).",
                 ),
-                [newest_id],
+                [j for j, _, _ in slow],
                 {
                     "model": model,
                     "device": device,
-                    "newest_rtf": newest,
+                    "worst_rtf": worst,
                     "median_rtf": round(base, 4),
                     "openvino_version": version,
                     "history": [{"job_id": j, "rtf": v, "openvino": o} for j, v, o in items[:10]],

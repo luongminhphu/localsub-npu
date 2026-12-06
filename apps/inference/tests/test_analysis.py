@@ -108,6 +108,19 @@ def test_rtf_regression_against_earlier_jobs(tmp_path: Path) -> None:
     assert finding["evidence"]["median_rtf"] == 0.1
 
 
+def test_rtf_outlier_older_than_newest_job_is_flagged(tmp_path: Path) -> None:
+    # Real log: a 21-hour NPU job (RTF 10.7) vanished once a normal job ran after it.
+    rows = [job("new"), job("stuck", real_time_factor=10.74)] + [job(f"o{i}") for i in range(3)]
+    finding = next(
+        f
+        for f in analysis.analyze(write_log(tmp_path, rows))["findings"]
+        if f["id"] == "asr_rtf_regression"
+    )
+    assert finding["job_ids"] == ["stuck"] and finding["severity"] == "high"
+    assert finding["evidence"]["worst_rtf"] == 10.74
+    assert finding["evidence"]["median_rtf"] == 0.1
+
+
 def test_rtf_needs_three_comparable_jobs(tmp_path: Path) -> None:
     rows = [job("slow", real_time_factor=0.5), job("o1")]
     assert "asr_rtf_regression" not in ids(analysis.analyze(write_log(tmp_path, rows)))
