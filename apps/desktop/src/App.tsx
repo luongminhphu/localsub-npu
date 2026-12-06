@@ -655,15 +655,18 @@ export function App() {
     : state === "active" ? <Loader2 size={14} className="spin" aria-hidden="true" />
     : <Circle size={14} aria-hidden="true" />;
   // The first unmet condition, shown next to the disabled Generate button.
-  const blockReason = !source
-    ? t("why.noFile")
-    : formats.length === 0
-      ? t("why.noFormat")
-      : missingModels.length > 0
-        ? t("why.needModels", { models: missingModels.join(", ") })
-        : !asrLanguageOk || !asrDeviceOk || !llmDeviceOk
-          ? t("why.config")
-          : null;
+  // The last state event came, but the worker is still freeing devices: Rust would refuse a start.
+  const blockReason = job.status !== "idle" && !job.exited
+    ? t("why.exiting")
+    : !source
+      ? t("why.noFile")
+      : formats.length === 0
+        ? t("why.noFormat")
+        : missingModels.length > 0
+          ? t("why.needModels", { models: missingModels.join(", ") })
+          : !asrLanguageOk || !asrDeviceOk || !llmDeviceOk
+            ? t("why.config")
+            : null;
   const canStart = Boolean(bridge) && blockReason === null;
   const queueTotal = runLog.length + 1 + queue.length;
   // shortcut: assumes queued files take as long as the ones already finished in this run; use
