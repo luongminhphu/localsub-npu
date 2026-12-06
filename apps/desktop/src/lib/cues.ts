@@ -184,6 +184,7 @@ export const initialJob: JobView = {
   project: null,
   logs: [],
   power: null,
+  exited: false,
 };
 
 export type JobAction =
@@ -203,8 +204,9 @@ export function jobReducer(state: JobView, action: JobAction): JobView {
     case "log":
       return { ...state, logs: [...state.logs.slice(-199), action.line] };
     case "fail":
-      return { ...state, status: "failed", error: action.message };
+      return { ...state, status: "failed", error: action.message, exited: true };
     case "exit": {
+      state = { ...state, exited: true };
       if (state.status !== "running") return state;
       if (action.cancelled) return { ...state, status: "cancelled", stage: "cancelled" };
       if (action.code === 0) return { ...state, status: "completed" };

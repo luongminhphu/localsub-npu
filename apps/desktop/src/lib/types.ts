@@ -94,6 +94,8 @@ export interface JobView {
   project: LocalSubProject | null;
   logs: string[];
   power: PowerState | null;
+  /** The worker process has ended (its last state event comes a few seconds earlier). */
+  exited: boolean;
 }
 
 export interface Diagnostics {
