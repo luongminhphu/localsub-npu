@@ -132,6 +132,52 @@ def test_explicit_gpu_does_not_fall_back(
     assert record.translation_recoveries[0]["ok"] is False
 
 
+def test_failed_translation_keeps_source_subtitles_and_translated_lines(
+    tmp_path, settings, installed_model, chunked, monkeypatch  # noqa: F811
+) -> None:
+    # Real log: JUR-909 failed twice at line 1793 (GPU CL_OUT_OF_RESOURCES, device set to
+    # GPU) and both runs threw away the finished speech recognition and 1792 translations.
+    import json
+
+    from app.jobs import JobRequest, run_job
+    from tests.test_jobs import fake_ffmpeg, make_source, probe_npu
+    from tests.test_overlap import install_llm
+
+    monkeypatch.setenv("LOCALSUB_OVERLAP", "0")
+    install_llm(settings)
+    gpu = DyingLLM(ok_calls=2)
+    record = run_job(
+        settings,
+        JobRequest(
+            source=make_source(tmp_path),
+            language="ja",
+            translate_to="vi",
+            translation_model="qwen3-0.6b-int4",
+            translation_device="GPU",
+            formats=("srt", "json"),
+        ),
+        runtime_probe=probe_npu,
+        pipeline_factory=lambda path, dev, props: StreamingWhisper(delay=0),
+        llm_factory=lambda path, dev, props: gpu,
+        ffmpeg_runner=fake_ffmpeg,
+    )
+    assert record.state == JobState.FAILED
+    assert record.error_code == ErrorCode.TRANSLATION_FAILED
+    assert "choose Auto or CPU" in record.error_message  # explicit GPU still never falls back
+    out = settings.output_dir
+    names = sorted(p.name for p in record.outputs)
+    assert names == ["Họp giao ban.ja.srt", "Họp giao ban.localsub.json"]
+    assert not (out / "Họp giao ban.vi.srt").exists()  # no half-Japanese "translation" track
+    srt = (out / "Họp giao ban.ja.srt").read_text(encoding="utf-8")
+    assert srt.count("chunk") == CHUNKS * LINES_PER_CHUNK
+    cues = json.loads((out / "Họp giao ban.localsub.json").read_text(encoding="utf-8"))["cues"]
+    done = 2 * translation.DEFAULT_BATCH_SIZE
+    assert all(c["translation"].startswith("[vi] ") for c in cues[:done])
+    assert all(c["translation"] is None for c in cues[done:])
+    assert record.cue_count == CHUNKS * LINES_PER_CHUNK
+    assert f"({done}/{CHUNKS * LINES_PER_CHUNK} lines translated)" in record.error_message
+
+
 ONEDNN_FAIL = (
     "Exception from src\\inference\\src\\cpp\\infer_request.cpp:224: Exception from "
     "src\\plugins\\intel_gpu\\src\\graph\\impls\\onednn\\primitive_onednn_base.h:559: "
