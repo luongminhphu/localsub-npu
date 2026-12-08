@@ -527,6 +527,34 @@ def _translate(
     )
 
 
+def _keep_subtitles(
+    settings: Settings,
+    request: JobRequest,
+    cues: Sequence[Any],
+    translated: Sequence[str],
+    source_lang: str,
+    target: str | None,
+    media: Path,
+) -> list[Path]:
+    """Write what a failed translation leaves, so the speech recognition is not lost: the
+    source track, and the lines translated before the failure in the project JSON (the
+    editor opens it from History). No translation track: its untranslated lines would
+    silently show the source text."""
+    base, suffix_source = output_base(settings, request)
+    source_only = project_from_cues(cues, None, source_lang, None, str(media))
+    outputs = export_project(
+        source_only,
+        base,
+        [f for f in request.formats if f != "json"],
+        suffix_source_language=suffix_source,
+    )
+    if "json" in request.formats:
+        padded = [*translated, *([None] * (len(cues) - len(translated)))]
+        project = project_from_cues(cues, padded, source_lang, target, str(media))  # type: ignore[arg-type]
+        outputs += export_project(project, base, ["json"])
+    return outputs
+
+
 def run_job(
     settings: Settings,
     request: JobRequest,
@@ -574,6 +602,8 @@ def _run_job(
     audit = AuditLog(settings.output_dir / "logs" / "jobs.jsonl")
     job_started = time.perf_counter()
     job_slept = power.sleep_meter()
+    keep_subtitles: Callable[[], list[Path]] | None = None  # set once subtitles exist
+    kept: list[str] = []  # lines translated before a translation failure
     temp_audio = settings.output_dir / ".tmp" / f"{record.job_id}.wav"
 
     send_lock = threading.Lock()  # the overlap thread emits too; keep JSON lines whole
@@ -772,6 +802,10 @@ def _run_job(
                 )
             transition(JobState.TRANSLATING, model_id=request.translation_model)
             texts = [c.text for c in cues]
+
+            def keep_subtitles() -> list[Path]:
+                return _keep_subtitles(settings, request, cues, kept, source_lang, target, source)
+
             done = 0
             head: translation.TranslationResult | None = None
             translator = None
@@ -779,6 +813,7 @@ def _run_job(
                 done = overlap.finish(texts)
                 translator = overlap.translator
                 head = overlap.result if done else None
+                kept = list(head.lines[:done]) if head else []
                 record.translation_overlap_lines = done
                 record.translation_overlap_diverged_at = overlap.diverged_at
             if done < len(texts):
@@ -803,6 +838,7 @@ def _run_job(
                     translation.abandon(translator)
                     translator = None
                     at = done + len(lost.partial.lines)
+                    kept = [*kept, *lost.partial.lines]
                     translator = _translator_after_lost(
                         settings, request, record, llm_path, available, llm_factory, lost, at
                     )
@@ -865,7 +901,17 @@ def _run_job(
     except LocalSubError as exc:
         record.error_code = exc.code
         record.error_message = exc.message
-        transition(JobState.FAILED, error_code=exc.code, error_message=exc.message)
+        if exc.code == ErrorCode.TRANSLATION_FAILED and keep_subtitles is not None:
+            try:
+                record.outputs = keep_subtitles()
+                record.cue_count = len(cues)
+                record.error_message += (
+                    f" Source subtitles kept ({len(kept)}/{len(cues)} lines translated): "
+                    + ", ".join(p.name for p in record.outputs)
+                )
+            except (LocalSubError, OSError, ValueError):
+                pass  # the translation error is what the user needs to see
+        transition(JobState.FAILED, error_code=exc.code, error_message=record.error_message)
     except KeyboardInterrupt:
         transition(JobState.CANCELLED)
         raise
