@@ -61,7 +61,9 @@ Expected: OpenVINO compiles the model for the NPU on first use. Later runs reuse
 ## Installer: "Error opening file for writing ... worker\_internal\VCRUNTIME140.dll"
 
 A `localsub-worker.exe` from the install folder is still running, usually started as an MCP
-server by Claude Desktop, Claude Code, VS Code or Perplexity, so its DLLs are locked. Installers
-built with `windows/hooks.nsh` stop those processes before copying files. With an older
+server by Claude Desktop, Claude Code, VS Code or Perplexity, or running a job for the desktop
+app, so its DLLs are locked. Installers built with `windows/hooks.nsh` stop those processes and
+check that the worker is free before copying files; since 0.23.1 they retry, then ask you to
+close LocalSub NPU and the AI apps (Retry / Cancel) instead of failing mid-copy. With an older
 installer, do not press Ignore: quit the AI app (Claude Desktop: system tray → Quit) or run
 `Get-Process localsub-worker | Stop-Process -Force` in PowerShell, then press Retry.
